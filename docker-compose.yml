@@ -1,0 +1,211 @@
+version: '3.8'
+
+name: fraud-detection
+
+networks:
+  fraud-net:
+    driver: bridge
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+    ports:
+      - "2181:2181"
+    networks:
+      - fraud-net
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    depends_on:
+      - zookeeper
+    ports:
+      - "9093:9093"
+      - "19093:19093"
+    environment:
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+
+      # Listeners configuration
+      KAFKA_LISTENERS: SSL://0.0.0.0:9093,SSL_HOST://0.0.0.0:19093
+      KAFKA_ADVERTISED_LISTENERS: SSL://kafka:9093,SSL_HOST://localhost:19093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: SSL:SSL,SSL_HOST:SSL
+      KAFKA_INTER_BROKER_LISTENER_NAME: SSL
+
+      # SSL настройки для Confluent Kafka
+      KAFKA_SSL_KEYSTORE_FILENAME: kafka.server.keystore.jks
+      KAFKA_SSL_TRUSTSTORE_FILENAME: kafka.server.truststore.jks
+
+      # Указываем файлы с паролями
+      KAFKA_SSL_KEYSTORE_CREDENTIALS: ssl_creds
+      KAFKA_SSL_KEY_CREDENTIALS: ssl_creds
+      KAFKA_SSL_TRUSTSTORE_CREDENTIALS: ssl_creds
+
+      KAFKA_SSL_CLIENT_AUTH: required
+      KAFKA_SSL_ENABLED_PROTOCOLS: TLSv1.2,TLSv1.3
+      KAFKA_SSL_PROTOCOL: TLSv1.3
+      KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: HTTPS
+
+    volumes:
+      - ./ssl:/etc/kafka/secrets:ro
+    networks:
+      - fraud-net
+
+  connect:
+    image: debezium/connect:2.5
+    depends_on:
+      - kafka
+      - postgres
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8083/connectors" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9093
+      GROUP_ID: 1
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_status
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "false"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "false"
+      CONNECT_REST_ADVERTISED_HOST_NAME: connect
+
+      CONNECT_SECURITY_PROTOCOL: SSL
+      CONNECT_SSL_TRUSTSTORE_LOCATION: /etc/kafka/secrets/kafka.client.truststore.jks
+      CONNECT_SSL_TRUSTSTORE_PASSWORD: changeit
+      CONNECT_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka.client.keystore.jks
+      CONNECT_SSL_KEYSTORE_PASSWORD: changeit
+      CONNECT_SSL_KEY_PASSWORD: changeit
+      CONNECT_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+
+      CONNECT_PRODUCER_SECURITY_PROTOCOL: SSL
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_LOCATION: /etc/kafka/secrets/kafka.client.truststore.jks
+      CONNECT_PRODUCER_SSL_TRUSTSTORE_PASSWORD: changeit
+      CONNECT_PRODUCER_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka.client.keystore.jks
+      CONNECT_PRODUCER_SSL_KEYSTORE_PASSWORD: changeit
+      CONNECT_PRODUCER_SSL_KEY_PASSWORD: changeit
+      CONNECT_PRODUCER_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+
+      CONNECT_CONSUMER_SECURITY_PROTOCOL: SSL
+      CONNECT_CONSUMER_SSL_TRUSTSTORE_LOCATION: /etc/kafka/secrets/kafka.client.truststore.jks
+      CONNECT_CONSUMER_SSL_TRUSTSTORE_PASSWORD: changeit
+      CONNECT_CONSUMER_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka.client.keystore.jks
+      CONNECT_CONSUMER_SSL_KEYSTORE_PASSWORD: changeit
+      CONNECT_CONSUMER_SSL_KEY_PASSWORD: changeit
+      CONNECT_CONSUMER_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+
+    ports:
+      - "8083:8083"
+    networks:
+      - fraud-net
+    volumes:
+      - ./ssl:/etc/kafka/secrets:ro
+
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: transactions_db
+      POSTGRES_USER: debezium
+      POSTGRES_PASSWORD: dbz
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=logical"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "max_wal_senders=10"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+    networks:
+      - fraud-net
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: fraud-detection-kafka-ui
+    depends_on:
+      - kafka
+      - connect
+    ports:
+      - "9000:8080"
+    volumes:
+      - ./ssl:/etc/kafka/secrets:ro
+    environment:
+      DYNAMIC_CONFIG_ENABLED: 'true'
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9093
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+      KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: SSL
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_LOCATION: /etc/kafka/secrets/kafka.client.truststore.jks
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_PASSWORD: changeit
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_LOCATION: /etc/kafka/secrets/kafka.client.keystore.jks
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_PASSWORD: changeit
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEY_PASSWORD: changeit
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: ""
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_ENABLED_PROTOCOLS: "TLSv1.2,TLSv1.3"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: local-connect
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://connect:8083
+      KAFKA_CLUSTERS_0_READONLY: "false"
+      SERVER_SERVLET_CONTEXT_PATH: /
+    networks:
+      - fraud-net
+    restart: unless-stopped
+
+  fraud-detection-app:
+    build: .
+    container_name: fraud-detection-app
+    depends_on:
+      - kafka
+      - postgres
+      - connect
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9093
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/transactions_db
+      SPRING_DATASOURCE_USERNAME: debezium
+      SPRING_DATASOURCE_PASSWORD: dbz
+      KAFKA_TOPICS_TRANSACTION: transactions.public.transaction
+      KAFKA_TOPICS_FRAUD_ALERTS: fraud-alerts
+      SSL_TRUSTSTORE_LOCATION: /app/ssl/kafka.client.truststore.jks
+      SSL_KEYSTORE_LOCATION: /app/ssl/kafka.client.keystore.jks
+    volumes:
+      - ./ssl:/app/ssl:ro
+    networks:
+      - fraud-net
+    restart: unless-stopped
+    working_dir: /app
+
+  connector-setup:
+    image: curlimages/curl:latest
+    depends_on:
+      connect:
+        condition: service_healthy
+    volumes:
+      - ./src/main/resources/connector-config.json:/config.json:ro
+    command:
+      - sh
+      - -c
+      - |
+        echo "Waiting for Connect to be ready..."
+        sleep 10
+        echo "Registering connector..."
+        curl -X POST http://connect:8083/connectors \
+          -H "Content-Type: application/json" \
+          -d @/config.json
+        echo "Connector registration completed"
+    networks:
+      - fraud-net
+    restart: "no"
+
+volumes:
+  postgres-data:
