@@ -32,7 +32,7 @@ public class KafkaConfig {
     //зависимость через конструктор для создания ssl конфига раньше кафка конфига
     private final SslConfig sslConfig;
 
-    @Value("${spring.kafka.bootstrap-servers")
+    @Value("${spring.kafka.bootstrap-servers}")
     private String bootstrapServers;
     @Value("${kafka.topics.transaction:transactions.public.transaction}")
     private String transactionTopic;

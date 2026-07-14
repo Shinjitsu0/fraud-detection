@@ -8,6 +8,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -32,7 +33,7 @@ public class FraudProcessor {
                 Map<String, String> data = new HashMap<>();
 
                 for (int i = 1; i < parts.length; i++) {
-                    String[] keyValue = parts[i].split("=");
+                    String[] keyValue = parts[i].split("=", 2);
                     if (keyValue.length == 2) {
                         data.put(keyValue[0], keyValue[1]);
                     }
@@ -41,13 +42,33 @@ public class FraudProcessor {
                 String userIdStr = data.get("userId");
                 if (userIdStr != null) {
                     Long userId = Long.parseLong(userIdStr);
-                    repository.markSuspicious(userId);
+
+                    Instant start = parseInstant(data.get("start"));
+                    Instant end = parseInstant(data.get("end"));
+
+                    if (start != null && end != null) {
+                        repository.markSuspiciousInWindow(userId, start, end);
+                    } else {
+                        repository.markSuspicious(userId);
+                    }
                 }
 
             } catch (Exception e) {
                 log.error("Failed to parse fraud message: {}", message);
                 e.printStackTrace();
             }
+        }
+    }
+
+    private Instant parseInstant(String epochMillis) {
+        if (epochMillis == null || epochMillis.isEmpty()) {
+            return null;
+        }
+        try {
+            return Instant.ofEpochMilli(Long.parseLong(epochMillis));
+        } catch (NumberFormatException e) {
+            log.warn("Invalid timestamp in alert: {}", epochMillis);
+            return null;
         }
     }
 }
