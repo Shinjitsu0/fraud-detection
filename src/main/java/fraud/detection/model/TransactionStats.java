@@ -10,14 +10,12 @@ public class TransactionStats {
     private double maxAmount;
 
     public TransactionStats update(Transaction tx) {
-        count++;
-        totalAmount += tx.getAmount();
-        averageAmount = totalAmount / count;
-
-        if (tx.getAmount() > maxAmount) {
-            maxAmount = tx.getAmount();
-        }
-        return this;
+        TransactionStats updated = new TransactionStats();
+        updated.count = this.count + 1;
+        updated.totalAmount = this.totalAmount + tx.getAmount();
+        updated.averageAmount = updated.totalAmount / updated.count;
+        updated.maxAmount = Math.max(this.maxAmount, tx.getAmount());
+        return updated;
     }
 
 }
