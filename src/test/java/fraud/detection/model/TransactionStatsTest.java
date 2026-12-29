@@ -11,8 +11,8 @@ class TransactionStatsTest {
         Transaction tx1 = new Transaction(100.0, "USD", 1L);
         Transaction tx2 = new Transaction(300.0, "USD", 1L);
 
-        stats.update(tx1);
-        stats.update(tx2);
+        stats = stats.update(tx1);
+        stats = stats.update(tx2);
 
         assertThat(stats.getCount()).isEqualTo(2);
         assertThat(stats.getTotalAmount()).isEqualTo(400.0);

@@ -1,5 +1,3 @@
-version: '3.8'
-
 name: fraud-detection
 
 networks:
@@ -176,8 +174,8 @@ services:
       SPRING_DATASOURCE_PASSWORD: dbz
       KAFKA_TOPICS_TRANSACTION: transactions.public.transaction
       KAFKA_TOPICS_FRAUD_ALERTS: fraud-alerts
-      SSL_TRUSTSTORE_LOCATION: /app/ssl/kafka.client.truststore.jks
-      SSL_KEYSTORE_LOCATION: /app/ssl/kafka.client.keystore.jks
+      SPRING_KAFKA_SSL_TRUST_STORE_LOCATION: /app/ssl/kafka.client.truststore.jks
+      SPRING_KAFKA_SSL_KEY_STORE_LOCATION: /app/ssl/kafka.client.keystore.jks
     volumes:
       - ./ssl:/app/ssl:ro
     networks:
@@ -197,12 +195,19 @@ services:
       - -c
       - |
         echo "Waiting for Connect to be ready..."
-        sleep 10
-        echo "Registering connector..."
-        curl -X POST http://connect:8083/connectors \
-          -H "Content-Type: application/json" \
-          -d @/config.json
-        echo "Connector registration completed"
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+          code=$$(curl -s -o /dev/null -w '%{http_code}' -X POST http://connect:8083/connectors \
+            -H "Content-Type: application/json" \
+            -d @/config.json)
+          if [ "$$code" = "200" ] || [ "$$code" = "201" ] || [ "$$code" = "409" ]; then
+            echo "Connector registration completed (HTTP $$code)"
+            exit 0
+          fi
+          echo "Connect not ready or registration failed (HTTP $$code, attempt $$i/20), retrying in 5s..."
+          sleep 5
+        done
+        echo "ERROR: connector registration failed after 20 attempts"
+        exit 1
     networks:
       - fraud-net
     restart: "no"

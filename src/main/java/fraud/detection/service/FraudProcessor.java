@@ -27,7 +27,7 @@ public class FraudProcessor {
     @Transactional
     public void handleFraudAlert(String message) {
         if (message != null && message.startsWith("Fraud detected|")) {
-            System.out.println(message);
+            log.info("Получен алерт: {}", message);
             try {
                 String[] parts = message.split("\\|");
                 Map<String, String> data = new HashMap<>();

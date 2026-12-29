@@ -47,6 +47,18 @@
 | **HIGH_AVG** | 3+ транзакций, средняя сумма > 2000 | `[2500, 3000, 3500]` avg=3000 |
 | **INTENSIVE** | 5+ транзакций за 2 минуты | 5 транзакций за 90 секунд |
 
+### Настройка порогов
+
+Пороги задаются в `application.properties` (префикс `fraud.rules.*`) и проверяются при старте — с невалидными значениями приложение не поднимется:
+
+| Свойство | По умолчанию | Правило |
+|----------|--------------|---------|
+| `fraud.rules.max-amount` | 5000 | MAX_AMOUNT |
+| `fraud.rules.min-count-high-avg` | 3 | HIGH_AVG |
+| `fraud.rules.average-amount-high-avg` | 2000 | HIGH_AVG |
+| `fraud.rules.min-count-intensive` | 5 | INTENSIVE |
+| `fraud.rules.window-minutes-intensive` | 2 | INTENSIVE |
+
 ### 4. Alerting
 
 - При срабатывании любого правила формируется алерт
@@ -63,9 +75,32 @@ Content-Type: application/json
 
 {
     "amount": 2500.00,
-    "currency": "USD",
-    "userId": 12345
+    "currency": "RUB",
+    "user_id": 12345
 }
+```
+
+### Получить список транзакций
+
+Свежие сверху. Параметры необязательны: `status` (NEW, SUSPICIOUS, CONFIRMED), `user_id`, `limit` (от 1 до 1000, по умолчанию 50).
+
+```http
+GET /transactions
+GET /transactions?status=SUSPICIOUS
+GET /transactions?user_id=12345&limit=10
+```
+
+### Получить транзакцию по id
+
+```http
+GET /transactions/{id}
+```
+
+Если id не найден — ответ 404.
+
+```powershell
+Invoke-RestMethod -Uri "http://localhost:8080/transactions?user_id=12345"
+Invoke-RestMethod -Uri "http://localhost:8080/transactions?status=SUSPICIOUS"
 ```
 
 ## 🔐 Инструкция по созданию SSL сертификатов
@@ -287,7 +322,7 @@ Content-Type: application/json
 
 {
     "amount": 12345.0,
-    "currency": "USD",
+    "currency": "RUB",
     "user_id": 123
 }
 ```
@@ -296,7 +331,7 @@ Content-Type: application/json
 {
     "id": "8978ebaf-63bf-4d91-968e-3466ee225d13",
     "amount": 12345.0,
-    "currency": "USD",
+    "currency": "RUB",
     "user_id": 123,
     "status": "NEW",
     "timestamp": "2026-04-17T13:50:30.198073252Z"
@@ -308,7 +343,7 @@ Content-Type: application/json
 docker-compose logs -f fraud-detection-app
 ```
 ```text
-Транзакция: Transaction(id=8978ebaf-63bf-4d91-968e-3466ee225d13, amount=12345.0, currency=USD, userId=123, status=NEW, timestamp=2026-04-17T13:50:30.198073Z)
+Транзакция: Transaction(id=8978ebaf-63bf-4d91-968e-3466ee225d13, amount=12345.0, currency=RUB, userId=123, status=NEW, timestamp=2026-04-17T13:50:30.198073Z)
 Fraud detected|userId=123|count=1|total=12345.00|avg=12345.00|max=12345.00|start=1776433830676|end=1776433830676|reason=MAX_AMOUN
 ```
 ### 5. Проверить БД
@@ -320,7 +355,7 @@ SELECT * FROM transaction;
 
                   id                  | amount | currency | user_id |   status   |           timestamp           
 --------------------------------------+--------+----------+---------+------------+-------------------------------
- 8978ebaf-63bf-4d91-968e-3466ee225d13 |  12345 | USD      |     123 | SUSPICIOUS | 
+ 8978ebaf-63bf-4d91-968e-3466ee225d13 |  12345 | RUB      |     123 | SUSPICIOUS | 
 (1 rows)
 
 ```

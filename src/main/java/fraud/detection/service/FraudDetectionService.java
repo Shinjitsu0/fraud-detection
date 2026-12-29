@@ -1,5 +1,6 @@
 package fraud.detection.service;
 
+import fraud.detection.config.FraudRulesProperties;
 import fraud.detection.model.Transaction;
 import fraud.detection.model.TransactionStats;
 import org.apache.kafka.common.config.SslConfigs;
@@ -15,6 +16,7 @@ import org.apache.kafka.streams.state.SessionStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.kafka.annotation.EnableKafkaStreams;
 import org.springframework.kafka.config.StreamsBuilderFactoryBeanConfigurer;
@@ -26,6 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 
 @EnableKafkaStreams
+@EnableConfigurationProperties(FraudRulesProperties.class)
 @Service
 public class FraudDetectionService {
     private static final Logger log = LoggerFactory.getLogger(FraudDetectionService.class);
@@ -42,11 +45,17 @@ public class FraudDetectionService {
     @Value("${spring.kafka.ssl.key-store-location:ssl/kafka.client.keystore.jks}")
     private String keystoreLocation;
 
+    private final FraudRulesProperties rules;
+
+    public FraudDetectionService(FraudRulesProperties rules) {
+        this.rules = rules;
+    }
+
     private static final Duration INACTIVITY_GAP = Duration.ofMinutes(5);
     private static final Duration GRACE_PERIOD = Duration.ofMinutes(1);
 
     @Bean
-    public KStream<Windowed<String>, String> kStream(StreamsBuilder builder) {
+    public KStream<String, String> kStream(StreamsBuilder builder) {
         JsonSerde<Transaction> transactionSerde = new JsonSerde<>(Transaction.class);
         JsonSerde<TransactionStats> statsSerde = new JsonSerde<>(TransactionStats.class);
         Serde<String> stringSerde = Serdes.String();
@@ -54,6 +63,7 @@ public class FraudDetectionService {
         KStream<String, Transaction> stream = builder.stream(
                 transactionTopic,
                 Consumed.with(stringSerde, transactionSerde)
+                        .withTimestampExtractor(new TransactionTimestampExtractor())
         );
 
         stream.peek((key, transaction) -> {
@@ -113,7 +123,7 @@ public class FraudDetectionService {
                                 .withValueSerde(statsSerde)
                 );
 
-        statsTable.toStream()
+        KStream<String, String> alertStream = statsTable.toStream()
                 .filter((windowedKey, stats) -> {
                     if (windowedKey == null || stats == null) {
                         return false;
@@ -123,21 +133,13 @@ public class FraudDetectionService {
                         SessionWindow session = (SessionWindow) windowedKey.window();
                         long sessionDurationMinutes = (session.end() - session.start()) / 60000;
 
-                        boolean maxAmountExceeded = false;
-                        boolean multipleHighAvgTx = false;
-                        boolean shortIntensiveSession = false;
+                        boolean maxAmountExceeded = stats.getMaxAmount() > rules.getMaxAmount();
 
-                        if (stats.getMaxAmount() > 5000) {
-                            maxAmountExceeded = true;
-                        }
+                        boolean multipleHighAvgTx = stats.getCount() >= rules.getMinCountHighAvg()
+                                && stats.getAverageAmount() > rules.getAverageAmountHighAvg();
 
-                        if (stats.getCount() >= 3 && stats.getAverageAmount() > 2000) {
-                            multipleHighAvgTx = true;
-                        }
-
-                        if (stats.getCount() >= 5 && sessionDurationMinutes <= 2) {
-                            shortIntensiveSession = true;
-                        }
+                        boolean shortIntensiveSession = stats.getCount() >= rules.getMinCountIntensive()
+                                && sessionDurationMinutes <= rules.getWindowMinutesIntensive();
 
                         return maxAmountExceeded || multipleHighAvgTx || shortIntensiveSession;
                     } catch (Exception e) {
@@ -155,11 +157,13 @@ public class FraudDetectionService {
 
                         //причина
                         String reason = "UNKNOWN";
-                        if (stats.getMaxAmount() > 5000) {
+                        if (stats.getMaxAmount() > rules.getMaxAmount()) {
                             reason = "MAX_AMOUNT";
-                        } else if (stats.getCount() >= 3 && stats.getAverageAmount() > 2000) {
+                        } else if (stats.getCount() >= rules.getMinCountHighAvg()
+                                && stats.getAverageAmount() > rules.getAverageAmountHighAvg()) {
                             reason = "HIGH_AVG";
-                        } else if (stats.getCount() >= 5 && (session.end() - session.start()) / 60000 <= 2) {
+                        } else if (stats.getCount() >= rules.getMinCountIntensive()
+                                && (session.end() - session.start()) / 60000 <= rules.getWindowMinutesIntensive()) {
                             reason = "INTENSIVE";
                         }
 
@@ -180,32 +184,11 @@ public class FraudDetectionService {
                         log.error("Ошибка при формировании алерта: {}", e.getMessage());
                         return KeyValue.pair("unknown", "FRAUD|ERROR|processing error");
                     }
-                })
-                .to(fraudAlertsTopic, Produced.with(stringSerde, stringSerde));
-
-        return statsTable.toStream()
-                .mapValues((windowedKey, stats) -> {
-                    if (windowedKey == null || stats == null) {
-                        return "User: unknown, No data available";
-                    }
-
-                    try {
-                        SessionWindow session = (SessionWindow) windowedKey.window();
-                        long durationMinutes = (session.end() - session.start()) / 60000;
-
-                        return String.format(
-                                "User: %s, Session: %d min, Count: %d, Max: %.2f, Avg: %.2f, Total: %.2f",
-                                windowedKey.key(),
-                                durationMinutes,
-                                stats.getCount(),
-                                stats.getMaxAmount(),
-                                stats.getAverageAmount(),
-                                stats.getTotalAmount()
-                        );
-                    } catch (Exception e) {
-                        return String.format("User: %s, Error processing stats", windowedKey.key());
-                    }
                 });
+
+        alertStream.to(fraudAlertsTopic, Produced.with(stringSerde, stringSerde));
+
+        return alertStream;
     }
 
     @Bean
